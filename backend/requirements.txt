@@ -3,4 +3,4 @@ uvicorn[standard]==0.55.0
 httpx==0.29.0
 orjson==3.13.0
 pywebpush==2.5.0
-cryptography==50.0.2
+cryptography==51.0.1
