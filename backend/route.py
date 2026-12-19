@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+import ops
+
 log = logging.getLogger("trains.route")
 
 BASE = "https://mersultrenurilor.infofer.ro"
@@ -387,8 +389,15 @@ async def _fetch_via_relay(client: httpx.AsyncClient, number: str, when: date) -
     )
     res.raise_for_status()
     body = res.json()
-    if body.get("error"):
-        raise UpstreamRefused(f"relay: {body['error']}")
+    err = body.get("error")
+    if err == "challenge":
+        ops.fire(ops.challenge.set(
+            False, "Site-ul cere o bifă: deschide fereastra Întârzieri din "
+                   "Chrome (prin VNC) și bifeaz-o."))
+    elif not err:
+        ops.fire(ops.challenge.set(True))
+    if err:
+        raise UpstreamRefused(f"relay: {err}")
     return body.get("html") or ""
 
 

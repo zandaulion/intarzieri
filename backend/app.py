@@ -166,6 +166,48 @@ def backoff_delay(misses: int) -> int:
     return min(WATCH_SECONDS * (2 ** min(misses - 1, 16)), BACKOFF_MAX)
 
 
+RELAY_CHECK_SECONDS = int(os.getenv("RELAY_CHECK_SECONDS", "120"))
+# The extension asks for work every ~20 s, or after a lookup of up to ~45 s.
+RELAY_STALE_SECONDS = int(os.getenv("RELAY_STALE_SECONDS", "150"))
+
+
+async def relay_health() -> tuple[bool, str]:
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(R.RELAY_URL + "/health",
+                            headers={"X-Relay-Token": R.RELAY_TOKEN})
+            r.raise_for_status()
+            h = r.json()
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Serverul releului sau tunelul SSH nu răspunde ({type(exc).__name__})."
+    seen = h.get("extension_seen_seconds_ago")
+    if seen is None or seen > RELAY_STALE_SECONDS:
+        when = "niciodată" if seen is None else f"acum {seen // 60} min"
+        return False, (f"Extensia din Chrome nu a mai cerut de lucru ({when}). "
+                       "Chrome e închis sau extensia e oprită.")
+    return True, ""
+
+
+async def relay_watcher() -> None:
+    """Alerts when lookups could not go through the browser relay.
+
+    Checked on its own clock rather than only when a train is due, so a
+    Chrome that closed overnight is reported before the morning's trip.
+    Two bad checks in a row before alerting: restarting the relay or
+    reloading the extension takes a few seconds and is not news.
+    """
+    bad = 0
+    while True:
+        ok, detail = await relay_health()
+        app.state.relay_ok = ok
+        bad = 0 if ok else bad + 1
+        if ok:
+            await ops.relay.set(True)
+        elif bad >= 2:
+            await ops.relay.set(False, detail)
+        await asyncio.sleep(RELAY_CHECK_SECONDS)
+
+
 async def watcher() -> None:
     """Drives trip notifications. Sleeps cheaply when nobody is watching."""
     misses = 0
@@ -268,6 +310,7 @@ async def lifespan(app: FastAPI):
         headers={"User-Agent": USER_AGENT},
     )
     task = asyncio.create_task(watcher())
+    relay_task = asyncio.create_task(relay_watcher()) if R.RELAY_URL else None
     # Station search reads CFR's published timetable, not InfoFer; it is
     # built on first start and checked for a newer file once a day.
     timetable_task = asyncio.create_task(timetable.keep_fresh(USER_AGENT))
@@ -278,6 +321,8 @@ async def lifespan(app: FastAPI):
     finally:
         task.cancel()
         timetable_task.cancel()
+        if relay_task:
+            relay_task.cancel()
         await _client.aclose()
 
 
@@ -296,6 +341,7 @@ async def health():
         "consecutive_misses": getattr(app.state, "consecutive_misses", 0),
         "next_pass_seconds": getattr(app.state, "next_pass_seconds", WATCH_SECONDS),
         "timetable": timetable.info(),
+        "relay_ok": getattr(app.state, "relay_ok", None) if R.RELAY_URL else None,
     }
 
 

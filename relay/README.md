@@ -57,3 +57,13 @@ Put `RELAY_URL=http://127.0.0.1:8122` in `site.env` and
 
 `GET /health` on the relay shows how long ago the extension last asked for
 work, and how many lookups it has served and failed.
+
+## Alerts
+
+With `NTFY_TOPIC` set, the API checks the relay's `/health` every
+`RELAY_CHECK_SECONDS` (120). After two bad checks in a row it sends one ntfy
+alert, and it sends one more on recovery. A check is bad when the relay or
+the tunnel does not answer, or when the extension has not asked for work for
+`RELAY_STALE_SECONDS` (150), for example because Chrome is closed. A
+lookup that ends with a visible Cloudflare check that needs a click sends its
+own alert, which clears after the next successful lookup.

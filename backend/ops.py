@@ -95,6 +95,9 @@ class Flapper:
 
 
 upstream = Flapper("Mersul trenurilor (CFR)")
+# Only used when lookups go through the browser relay (RELAY_URL).
+relay = Flapper("Releul din browser")
+challenge = Flapper("Verificarea Cloudflare din releu")
 
 
 def fire(coro) -> None:
