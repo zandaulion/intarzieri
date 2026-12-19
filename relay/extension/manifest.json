@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Întârzieri relay",
+  "version": "0.1.0",
+  "description": "Deschide pagina trenului pe mersultrenurilor.infofer.ro într-un tab obișnuit și trimite răspunsul site-ului serverului Întârzieri.",
+  "permissions": ["alarms", "scripting", "storage", "tabs"],
+  "host_permissions": [
+    "https://mersultrenurilor.infofer.ro/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{
+    "matches": ["https://mersultrenurilor.infofer.ro/ro-RO/Train/*"],
+    "js": ["capture.js"],
+    "run_at": "document_end",
+    "world": "MAIN"
+  }],
+  "action": { "default_title": "Întârzieri relay" }
+}

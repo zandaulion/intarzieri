@@ -51,6 +51,10 @@ USER_AGENT = os.getenv(
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("trains")
 
+
+class UpstreamDown(Exception):
+    """The circuit breaker is open and there is no cached copy to serve."""
+
 class RouteCache:
     """Short-lived cache in front of the itinerary endpoint.
 
@@ -380,7 +384,16 @@ async def _pick_run(number: str, day: date, gate=None) -> tuple[R.Route, list[di
     now = datetime.now(R.RO)
     runs = [{"date": day.isoformat(), "in_progress": False}]
 
-    dep, _ = _edges(today_rt)
+    dep, arr = _edges(today_rt)
+    if arr and now >= arr:
+        # Today's run is over; nobody looks up a finished train to watch it.
+        # Offer the next one, and fall back to today's if it does not run.
+        if routes.tripped:
+            return today_rt, []
+        try:
+            return await routes.get(client(), number, day + timedelta(days=1), gate=gate), []
+        except Exception:                        # noqa: BLE001 - not every train runs daily
+            return today_rt, []
     if not dep or now >= dep:
         return today_rt, []                      # already under way; no ambiguity
 
@@ -552,6 +565,16 @@ async def create_trip(
     dst = branch.stops[index[to_slug]]
     dep_planned = R.actual_dt(start, src.dep_scheduled, 0, src.dep_day_offset)
     arr_planned = R.actual_dt(start, dst.arr_scheduled, 0, dst.arr_day_offset)
+
+    arr_expected = R.actual_dt(start, dst.arr_scheduled, dst.arr_delay, dst.arr_day_offset)
+    if arr_expected and datetime.now(R.RO) > arr_expected + timedelta(minutes=10):
+        # Saving it would only create a trip that is finished on arrival and
+        # never shows up in the list -- say so instead.
+        raise HTTPException(
+            400,
+            f"Trenul din {start.strftime('%d.%m.%Y')} a ajuns deja la {dst.name}. "
+            "Alege altă zi.",
+        )
 
     try:
         trip_id = await trips.add_trip(

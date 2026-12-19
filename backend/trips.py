@@ -343,6 +343,10 @@ def _list_trips_blocking(device_id: int) -> list[dict]:
         end = _finished_at(r)
         if end is None or now - end <= LIST_KEEP:
             kept.append(r)
+    # In the order the trains leave. Compared as datetimes, not strings, for
+    # the same DST reason as above; a trip without a time goes last.
+    far = datetime.max.replace(tzinfo=R.RO)
+    kept.sort(key=lambda r: (_iso(r.get("dep_planned")) or far, r["id"]))
     return kept
 
 

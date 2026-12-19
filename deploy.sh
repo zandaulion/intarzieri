@@ -6,6 +6,24 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Fail before publishing assets or rebuilding when admin access would be lost.
+# Read the env-file as data: never execute its contents or print the credential.
+if [[ "${1:-}" == "--api" ]]; then
+  ADMIN_ENV_FILE="$HOME/.config/train-api/admin.env"
+  if [[ ! -r "$ADMIN_ENV_FILE" ]] || ! awk '
+    /^[[:space:]]*ADMIN_TOKEN=/ {
+      token = substr($0, index($0, "=") + 1)
+    }
+    END {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", token)
+      exit (token == "")
+    }
+  ' "$ADMIN_ENV_FILE"; then
+    echo "API deployment requires a readable $ADMIN_ENV_FILE with a nonempty ADMIN_TOKEN matching the tailnet proxy." >&2
+    exit 1
+  fi
+fi
+
 # Site-specific values live outside the repo. See site.env.example.
 if [[ -f "$ROOT/site.env" ]]; then
   set -a; . "$ROOT/site.env"; set +a
@@ -33,8 +51,12 @@ if [[ "${1:-}" == "--api" ]]; then
   sed -e "s|@PUBLIC_BASE_URL@|${PUBLIC_BASE_URL}|g" \
       -e "s|@VAPID_SUBJECT@|${VAPID_SUBJECT}|g" \
       -e "s|@NTFY_TOPIC@|${NTFY_TOPIC:-}|g" \
+      -e "s|@RELAY_URL@|${RELAY_URL:-}|g" \
       "$ROOT/quadlet/train-api.container" \
       > "$HOME/.config/containers/systemd/train-api.container"
+  # The unit loads this file; it must exist even when no relay is used.
+  RELAY_ENV_FILE="$HOME/.config/train-api/relay.env"
+  [[ -f "$RELAY_ENV_FILE" ]] || ( umask 077; : > "$RELAY_ENV_FILE" )
   systemctl --user daemon-reload
   systemctl --user restart train-api.service
   echo "api rebuilt and restarted"

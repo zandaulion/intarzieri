@@ -11,3 +11,4 @@ site.env
 
 # Disposable local trials
 .local-data/
+relay/extension/config.js

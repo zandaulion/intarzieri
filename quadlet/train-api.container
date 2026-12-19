@@ -8,6 +8,16 @@ Image=localhost/train-api:latest
 ContainerName=train-api
 # Loopback only: reachable through Caddy, never directly from the network.
 PublishPort=127.0.0.1:8091:8000
+# InfoFer lookups go through a browser relay (see relay/README.md), reached
+# through an SSH tunnel on the host's loopback. -T forwards the container's
+# own 127.0.0.1:8122 to the host's, so nothing else on the host is reachable.
+Network=pasta:-T,8122
+Environment=RELAY_URL=@RELAY_URL@
+# RELAY_TOKEN, private, kept outside the repo. Created empty by deploy.sh.
+EnvironmentFile=%h/.config/train-api/relay.env
+# A browser lookup includes a page load and the site's bot check, so it takes
+# longer than the old two plain requests did.
+Environment=ROUTE_TIMEOUT=60
 # How often watched trains are re-checked for departure/delay/arrival.
 # Deliberately unhurried: a delay that moves inside five minutes is not worth
 # a request, and this is the app's only load on the source.
@@ -19,6 +29,8 @@ Environment=VAPID_SUBJECT=@VAPID_SUBJECT@
 # site-specific values. See site.env.example.
 Environment=PUBLIC_BASE_URL=@PUBLIC_BASE_URL@
 Environment=INVITE_TTL_DAYS=7
+# Private admin credential shared with the tailnet proxy; kept outside the repo.
+EnvironmentFile=%h/.config/train-api/admin.env
 # Grace period after an invite's first use during which it re-binds the same
 # device instead of being spent. Covers "tapped it in WhatsApp, then installed
 # the app properly" without leaving the link live for a week.

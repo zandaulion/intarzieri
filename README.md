@@ -82,6 +82,12 @@ keypair. Never publish the volume, invite links or environment files.
 
 ## Where the data comes from
 
+> **Since December 2026** `TrainsResult` requires a Cloudflare Turnstile token,
+> which only a real browser earns; direct requests get `ReCaptchaFailed`. With
+> `RELAY_URL` set, lookups go through an ordinary desktop Chrome instead. See
+> [relay/README.md](relay/README.md). The description below is the direct
+> mode, still used when `RELAY_URL` is empty.
+
 There is no public CFR API. The old `appiris.infofer.ro` endpoint is dead
 (NXDOMAIN) and the search flow on `mersultrenurilor.infofer.ro` is ReCaptcha
 gated. Two endpoints on that site are not:
@@ -352,10 +358,11 @@ the public root cannot start leaking it.
 The admin address is not recorded here — `./admin.sh` reads it from
 `site.env`, which is gitignored. Copy `site.env.example` to get started.
 
-Admin has **no password**: `/api/admin/*` exists only on the tailnet-only
-Caddy site, which injects `X-Admin: 1`. The public site refuses those paths
-outright *and* strips the header, so either control alone suffices. Manage it
-with `./admin.sh`.
+The tailnet-only Caddy site injects `X-Admin-Token` using a private credential
+that must match the API's `ADMIN_TOKEN`. The API refuses admin requests when
+the token is missing or incorrect. The public site refuses `/api/admin/*`
+and strips the admin header. Manage access with `./admin.sh` or the invite
+console; neither needs to expose the proxy's credential to the browser.
 
 An unregistered device gets 401 from every endpoint except `/api/health`,
 which exposes no user data and is left open for monitoring.
@@ -439,6 +446,13 @@ the cached route before revalidating -- otherwise the 60s refresh would blank
 an open panel back to a loading message.
 
 ## Deploying
+
+Before deploying the API, create `~/.config/train-api/admin.env` with a single
+`ADMIN_TOKEN=<private token>` assignment matching the tailnet proxy's token.
+Keep the file private (`chmod 600`) and outside the repository; do not put the
+token in `site.env` or the Quadlet template. The Quadlet loads this file on
+every start, and `./deploy.sh --api` checks that it contains a nonempty token
+before publishing assets or rebuilding. Redeploying preserves the file.
 
 ```sh
 ./deploy.sh          # web assets only

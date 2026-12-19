@@ -2,15 +2,16 @@
 
 The page itself is a shell; the station list arrives from a POST to
 /ro-RO/Trains/TrainsResult. That POST needs an antiforgery token and a
-ConfirmationKey which the GET page hands out for free -- the ReCaptcha field
-is left empty on the first attempt and the server accepts it. So the flow is
-GET (collect tokens + cookies) then POST (get stations), two requests per
-train per poll.
+ConfirmationKey which the GET page hands out for free. Until December 2026
+the ReCaptcha field could be left empty, so the flow was GET (collect tokens
++ cookies) then POST (get stations). The site now requires a Cloudflare
+Turnstile token, which only a browser can earn; see RELAY_URL below.
 """
 from __future__ import annotations
 
 import html as H
 import logging
+import os
 import re
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta
@@ -25,6 +26,23 @@ BASE = "https://mersultrenurilor.infofer.ro"
 TRAIN_URL = BASE + "/ro-RO/Train/{number}"
 RESULT_URL = BASE + "/ro-RO/Trains/TrainsResult"
 RO = ZoneInfo("Europe/Bucharest")
+
+# Since December 2026 the POST only answers after a Cloudflare Turnstile check
+# that runs in the visitor's browser, so a plain HTTP client is refused with
+# "ReCaptchaFailed". When RELAY_URL is set, the page is instead opened in an
+# ordinary browser (see relay/) and the site's own response is handed back.
+RELAY_URL = os.getenv("RELAY_URL", "").rstrip("/")
+RELAY_TOKEN = os.getenv("RELAY_TOKEN", "")
+RELAY_TIMEOUT = float(os.getenv("RELAY_TIMEOUT", "55"))
+
+
+class UpstreamRefused(httpx.HTTPError):
+    """The source answered but would not serve the itinerary.
+
+    An httpx.HTTPError on purpose: callers already treat those as "source
+    unavailable" (circuit breaker, stale cache, a 503 rather than a 404), and
+    that is what a refusal is -- it says nothing about whether the train runs.
+    """
 
 _FORM = re.compile(r'(?s)<form id="form-search".*?</form>')
 _INPUT = re.compile(r"<input[^>]*>")
@@ -346,6 +364,35 @@ async def fetch_route(
 ) -> Route:
     """Two requests: GET for tokens, POST for the station list."""
     when = when or datetime.now(RO).date()
+    if RELAY_URL:
+        text = await _fetch_via_relay(client, number, when)
+    else:
+        text = await _fetch_direct(client, number, when)
+    if text.strip() in ("ReCaptchaFailed", "ServiceTemporarilyUnavailable"):
+        raise UpstreamRefused(f"upstream refused: {text.strip()}")
+
+    route = parse_route(number, when.strftime("%d.%m.%Y"), text)
+    if not route.branches:
+        raise ValueError("no stations parsed -- train may not run on this date")
+    return route
+
+
+async def _fetch_via_relay(client: httpx.AsyncClient, number: str, when: date) -> str:
+    """One request to the relay, which opens the train page in a real browser."""
+    res = await client.post(
+        RELAY_URL + "/fetch",
+        json={"number": number, "date": when.strftime("%d.%m.%Y")},
+        headers={"X-Relay-Token": RELAY_TOKEN},
+        timeout=RELAY_TIMEOUT,
+    )
+    res.raise_for_status()
+    body = res.json()
+    if body.get("error"):
+        raise UpstreamRefused(f"relay: {body['error']}")
+    return body.get("html") or ""
+
+
+async def _fetch_direct(client: httpx.AsyncClient, number: str, when: date) -> str:
     ro_date = when.strftime("%d.%m.%Y") + " 0:00:00"
 
     page = await client.get(TRAIN_URL.format(number=number))
@@ -377,14 +424,7 @@ async def fetch_route(
         },
     )
     res.raise_for_status()
-    text = res.text
-    if text.strip() in ("ReCaptchaFailed", "ServiceTemporarilyUnavailable"):
-        raise ValueError(f"upstream refused: {text.strip()}")
-
-    route = parse_route(number, when.strftime("%d.%m.%Y"), text)
-    if not route.branches:
-        raise ValueError("no stations parsed -- train may not run on this date")
-    return route
+    return res.text
 
 
 def local_dt(day: date, hhmm: str, day_offset: int = 0) -> datetime:
